@@ -11,9 +11,8 @@ const SPECIES_OPTIONS = ['Perro', 'Gato', 'Conejo', 'Hamster', 'Ave', 'Otro'];
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
-// --- Anti-abuso / anti-spam ---
-const COOLDOWN_MS = 60_000; // 60s entre envíos por equipo
-const COOLDOWN_KEY = 'camila_vet_last_submit';
+const COOLDOWN_MS = 60_000;
+const COOLDOWN_KEY = 'cv_sess_t';
 const MAX_NAME = 80;
 const MAX_EMAIL = 120;
 const MAX_MESSAGE = 500;
@@ -30,11 +29,11 @@ export default function ContactoSection() {
   const [status, setStatus] = useState<'idle' | 'loading' | 'success'>('idle');
   const [mapPressed, setMapPressed] = useState(false);
   const [cooldownLeft, setCooldownLeft] = useState(0);
-  const [honeypot, setHoneypot] = useState(''); // campo trampa para bots
-  const submittingRef = useRef(false); // debounce real anti doble-submit
+  const [honeypot, setHoneypot] = useState('');
+  const submittingRef = useRef(false);
   const firstErrorRef = useRef<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null>(null);
 
-  // Carga cooldown persistido al montar y hace cuenta regresiva
+  // cv_sess_t
   useEffect(() => {
     const last = Number(localStorage.getItem(COOLDOWN_KEY) || 0);
     const left = Math.max(0, COOLDOWN_MS - (Date.now() - last));
@@ -94,13 +93,10 @@ export default function ContactoSection() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    // 1. Honeypot: si un bot rellenó el campo oculto, abortar silenciosamente
     if (honeypot.trim() !== '') return;
 
-    // 2. Debounce real: evita doble envío por doble-click
     if (submittingRef.current) return;
 
-    // 3. Cooldown por equipo: bloquea spam rápido y scripts simples
     if (cooldownLeft > 0) return;
 
     const newErrors: Errors = {};
@@ -123,7 +119,6 @@ export default function ContactoSection() {
     submittingRef.current = true;
     setStatus('loading');
 
-    // 4. Sanitización: recorta y colapsa saltos excesivos en el mensaje
     const cleanMsg = values.message
       .trim()
       .slice(0, MAX_MESSAGE)
@@ -131,7 +126,6 @@ export default function ContactoSection() {
 
     setTimeout(() => {
       setStatus('success');
-      // Inicia cooldown persistido
       localStorage.setItem(COOLDOWN_KEY, String(Date.now()));
       setCooldownLeft(COOLDOWN_MS);
       setTimeout(() => {
@@ -181,13 +175,11 @@ export default function ContactoSection() {
             className="relative rounded-3xl border border-[#18312B]/8 bg-white p-6 sm:p-8 shadow-[0_4px_24px_rgba(24,49,43,0.04)]"
           >
             <form onSubmit={handleSubmit} noValidate aria-label="Formulario para agendar cita veterinaria">
-              {/* Honeypot anti-bot: invisible para humanos, los bots lo rellenan */}
               <div aria-hidden="true" style={{ position: 'absolute', left: '-9999px', top: 'auto', width: 1, height: 1, overflow: 'hidden' }}>
-                <label htmlFor="website-url">No rellenar (campo anti-spam)</label>
                 <input
                   type="text"
-                  id="website-url"
-                  name="website"
+                  id="company"
+                  name="company"
                   tabIndex={-1}
                   autoComplete="off"
                   value={honeypot}
