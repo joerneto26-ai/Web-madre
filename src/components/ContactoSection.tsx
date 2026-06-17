@@ -11,6 +11,13 @@ const SPECIES_OPTIONS = ['Perro', 'Gato', 'Conejo', 'Hamster', 'Ave', 'Otro'];
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
+// --- Anti-abuso / anti-spam ---
+const COOLDOWN_MS = 60_000; // 60s entre envíos por equipo
+const COOLDOWN_KEY = 'camila_vet_last_submit';
+const MAX_NAME = 80;
+const MAX_EMAIL = 120;
+const MAX_MESSAGE = 500;
+
 export default function ContactoSection() {
   const [values, setValues] = useState<FormState>({
     name: '',
@@ -22,7 +29,29 @@ export default function ContactoSection() {
   const [touched, setTouched] = useState<Partial<Record<FieldName, boolean>>>({});
   const [status, setStatus] = useState<'idle' | 'loading' | 'success'>('idle');
   const [mapPressed, setMapPressed] = useState(false);
+  const [cooldownLeft, setCooldownLeft] = useState(0);
+  const [honeypot, setHoneypot] = useState(''); // campo trampa para bots
+  const submittingRef = useRef(false); // debounce real anti doble-submit
   const firstErrorRef = useRef<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null>(null);
+
+  // Carga cooldown persistido al montar y hace cuenta regresiva
+  useEffect(() => {
+    const last = Number(localStorage.getItem(COOLDOWN_KEY) || 0);
+    const left = Math.max(0, COOLDOWN_MS - (Date.now() - last));
+    if (left > 0) setCooldownLeft(left);
+  }, []);
+
+  useEffect(() => {
+    if (cooldownLeft <= 0) return;
+    const t = setInterval(() => {
+      setCooldownLeft((v) => {
+        const nv = Math.max(0, v - 1000);
+        if (nv === 0) clearInterval(t);
+        return nv;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [cooldownLeft]);
 
   const handleMapPress = () => {
     setMapPressed(true);
@@ -30,12 +59,21 @@ export default function ContactoSection() {
   };
 
   const validateField = (name: FieldName, value: string): string | undefined => {
-    if (name === 'name' && value.trim().length < 2) return 'Ingresa tu nombre completo';
+    if (name === 'name') {
+      const trimmed = value.trim();
+      if (trimmed.length < 2) return 'Ingresa tu nombre completo';
+      // Exige al menos 2 letras reales (evita números/símbolos puros)
+      const letters = (trimmed.match(/[a-zA-ZáéíóúñÑ]/g) || []).length;
+      if (letters < 2) return 'Ingresa un nombre válido';
+      if (trimmed.length > MAX_NAME) return `Máximo ${MAX_NAME} caracteres`;
+    }
     if (name === 'email') {
       const re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       if (!re.test(value.trim())) return 'Ingresa un correo válido';
+      if (value.trim().length > MAX_EMAIL) return `Máximo ${MAX_EMAIL} caracteres`;
     }
     if (name === 'species' && !value) return 'Selecciona la especie de tu mascota';
+    if (name === 'message' && value.length > MAX_MESSAGE) return `Máximo ${MAX_MESSAGE} caracteres`;
     return undefined;
   };
 
@@ -55,8 +93,18 @@ export default function ContactoSection() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+
+    // 1. Honeypot: si un bot rellenó el campo oculto, abortar silenciosamente
+    if (honeypot.trim() !== '') return;
+
+    // 2. Debounce real: evita doble envío por doble-click
+    if (submittingRef.current) return;
+
+    // 3. Cooldown por equipo: bloquea spam rápido y scripts simples
+    if (cooldownLeft > 0) return;
+
     const newErrors: Errors = {};
-    (['name', 'email', 'species'] as FieldName[]).forEach((f) => {
+    (['name', 'email', 'species', 'message'] as FieldName[]).forEach((f) => {
       const err = validateField(f, values[f]);
       if (err) newErrors[f] = err;
     });
@@ -72,16 +120,28 @@ export default function ContactoSection() {
       return;
     }
 
+    submittingRef.current = true;
     setStatus('loading');
+
+    // 4. Sanitización: recorta y colapsa saltos excesivos en el mensaje
+    const cleanMsg = values.message
+      .trim()
+      .slice(0, MAX_MESSAGE)
+      .replace(/\n{3,}/g, '\n\n');
+
     setTimeout(() => {
       setStatus('success');
+      // Inicia cooldown persistido
+      localStorage.setItem(COOLDOWN_KEY, String(Date.now()));
+      setCooldownLeft(COOLDOWN_MS);
       setTimeout(() => {
-        const msg = `Hola Camila, soy ${values.name}. Quiero agendar cita para mi ${values.species.toLowerCase()}.${values.message ? ` ${values.message}` : ''} (${values.email})`;
-        window.open(getWhatsAppUrl(msg), '_blank');
+        const msg = `Hola Camila, soy ${values.name.trim()}. Quiero agendar cita para mi ${values.species.toLowerCase()}.${cleanMsg ? ` ${cleanMsg}` : ''} (${values.email.trim()})`;
+        window.open(getWhatsAppUrl(msg), '_blank', 'noopener,noreferrer');
         setStatus('idle');
         setValues({ name: '', email: '', species: '', message: '' });
         setTouched({});
         setErrors({});
+        submittingRef.current = false;
       }, 1800);
     }, 1200);
   };
@@ -121,6 +181,19 @@ export default function ContactoSection() {
             className="relative rounded-3xl border border-[#18312B]/8 bg-white p-6 sm:p-8 shadow-[0_4px_24px_rgba(24,49,43,0.04)]"
           >
             <form onSubmit={handleSubmit} noValidate aria-label="Formulario para agendar cita veterinaria">
+              {/* Honeypot anti-bot: invisible para humanos, los bots lo rellenan */}
+              <div aria-hidden="true" style={{ position: 'absolute', left: '-9999px', top: 'auto', width: 1, height: 1, overflow: 'hidden' }}>
+                <label htmlFor="website-url">No rellenar (campo anti-spam)</label>
+                <input
+                  type="text"
+                  id="website-url"
+                  name="website"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={honeypot}
+                  onChange={(e) => setHoneypot(e.target.value)}
+                />
+              </div>
               <div className="space-y-5">
                 {/* Name */}
                 <Field
@@ -136,6 +209,7 @@ export default function ContactoSection() {
                       onBlur={() => handleBlur('name')}
                       placeholder="Ej. María González"
                       autoComplete="name"
+                      maxLength={MAX_NAME}
                       aria-required="true"
                       aria-invalid={!!(touched.name && errors.name)}
                       aria-describedby={touched.name && errors.name ? 'name-error' : undefined}
@@ -159,6 +233,7 @@ export default function ContactoSection() {
                       onBlur={() => handleBlur('email')}
                       placeholder="tu@correo.com"
                       autoComplete="email"
+                      maxLength={MAX_EMAIL}
                       aria-required="true"
                       aria-invalid={!!(touched.email && errors.email)}
                       aria-describedby={touched.email && errors.email ? 'email-error' : undefined}
@@ -202,7 +277,7 @@ export default function ContactoSection() {
                       onChange={(e) => handleChange('message', e.target.value)}
                       placeholder="Describe brevemente la situación..."
                       rows={4}
-                      maxLength={500}
+                      maxLength={MAX_MESSAGE}
                       className={inputClass(false) + ' resize-y min-h-[100px]'}
                     />
                   }
@@ -211,12 +286,18 @@ export default function ContactoSection() {
                 {/* Submit */}
                 <button
                   type="submit"
-                  disabled={status === 'loading'}
+                  disabled={status === 'loading' || cooldownLeft > 0}
                   className="w-full inline-flex items-center justify-center gap-2.5 rounded-full bg-[#2FBF8F] py-4 text-sm font-bold uppercase tracking-wider text-white shadow-lg shadow-[#2FBF8F]/25 hover:bg-[#159A74] transition-all duration-300 focus:outline-none focus:ring-4 focus:ring-[#2FBF8F]/60 disabled:opacity-70 disabled:cursor-not-allowed"
                   whileHover={{ scale: 1.01 }}
                   whileTap={{ scale: 0.98 }}
                 >
-                  {status === 'idle' && (
+                  {cooldownLeft > 0 && status === 'idle' && (
+                    <>
+                      <Clock className="h-4 w-4" aria-hidden="true" />
+                      Espera {Math.ceil(cooldownLeft / 1000)}s...
+                    </>
+                  )}
+                  {status === 'idle' && cooldownLeft === 0 && (
                     <>
                       <MessageCircle className="h-4 w-4" aria-hidden="true" />
                       Agendar cita
